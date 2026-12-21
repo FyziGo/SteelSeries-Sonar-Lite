@@ -2,7 +2,7 @@
 
 Два рабочих способа убрать всё лишнее из **SteelSeries GG 126.0.0** и оставить только **Sonar**:
 
-1. **✂️ Trimmed Official GG (`trim_gg.py`)** — официальный интерфейс Sonar на 100% ширины окна: без бокового меню, без `Moments`, `Aim Tools`, `Giveaways`, `Новости` и `Performance Coach`. Требует вход в бесплатный аккаунт SteelSeries (встроенное требование самого `SteelSeriesGGClient.exe`).
+1. **✂️ Trimmed Official GG (`trim_gg.py`)** — официальный интерфейс Sonar на 100% ширины окна: без бокового меню, без `Moments`, `Aim Tools`, `Giveaways`, `Новости` и `Performance Coach`. **Аккаунт SteelSeries не требуется**: стена входа снята патчем селекторов в `app.asar` (см. ниже), локальный гость пишется флагом `--unlink-account`.
 2. **⭐ Standalone Web UI (`sonar_standalone.py`)** — запуск `SteelSeriesSonar.exe` напрямую без `SteelSeriesGGEZ`, `SteelSeriesGG`, `Engine`, `Prism`, `Moments` и `Electron` (~240 МБ RAM), со своей лёгкой локальной веб-панелью (`sonar_ui.html`).
 
 ---
@@ -15,7 +15,7 @@
 | **RAM в фоне** | **1,482.5 МБ** | ~495 МБ (без Electron) | **~240.7 МБ** (`Sonar` ~202 МБ + хост ~39 МБ) |
 | **Боковое меню / лишние вкладки** | 6 пунктов + реклама | **Полностью скрыты (чистый Sonar)** | Нет |
 | **`Moments` / `3DAT` / `Performance Coach`** | Установлены/активны | **Отключены** | **Не запускаются** |
-| **Аккаунт SteelSeries** | Требуется | Требуется для UI | Не требуется для локального API Sonar |
+| **Аккаунт SteelSeries** | Требуется | **Не требуется** (патч селекторов + локальный гость) | Не требуется для локального API Sonar |
 
 ---
 
@@ -23,12 +23,13 @@
 
 - **`Apply_Trimmed_GG.bat`** *(запрашивает UAC)* — останавливает GG, создаёт бэкапы (`ggez.db.factory.bak`, `app.asar.factory.bak`), применяет урезку и запускает чистый полноэкранный Sonar:
   - `ggez.db` *(файл `database.db` и его `sub_apps` не трогаются)*: отключает `moments`, `threeDAT`, `performanceCoach`, выключает `enableAutomaticGameScanning`, оставляет `side_nav = [sonar]`. `engine` остаётся включённым в фоне, потому что в GG 126.0.0 `SteelSeriesGGClient.exe` ждёт его сигнал `READY` на этапе `EngineStarted` (иначе окно висит на вечной загрузке).
-  - `app.asar` *(точный in-place патч той же длины байт-в-байт, без перепаковки)*: скрывает `Engine`, `Moments`, `Aim Tools`, `Giveaways`, `Новости`, полностью убирает левую панель и перенаправляет `/home`, `news/*`, `giveaways/*` и `*` сразу на `Sonar`.
+  - `app.asar` *(точный in-place патч той же длины байт-в-байт, без перепаковки)*: скрывает `Engine`, `Moments`, `Aim Tools`, `Giveaways`, `Новости`, полностью убирает левую панель и перенаправляет `/home`, `news/*`, `giveaways/*` и `*` сразу на `Sonar`. Плюс снимает стену входа: селектор `getIsLoggedIn` всегда возвращает `true`, а `getIsLoginSkipped` — всегда `false` (иначе Sonar показывает гостевой сплэш вместо микшера).
 - **`Restore_Stock_GG.bat`** *(запрашивает UAC)* — полностью откатывает `ggez.db`, `database.db` (если есть бэкап) и `app.asar` к заводскому состоянию.
 - **CLI:**
   ```powershell
   python trim_gg.py --status
   python trim_gg.py --apply --keep-sidebar   # оставить узкую панель с иконкой настроек
+  python trim_gg.py --apply --unlink-account # + локальный гость вместо аккаунта (нужен админский терминал)
   python trim_gg.py --restore
   ```
 
