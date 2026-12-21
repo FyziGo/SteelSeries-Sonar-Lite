@@ -31,6 +31,7 @@ Usage:
 """
 
 import argparse
+import ctypes
 import json
 import os
 import shutil
@@ -47,6 +48,16 @@ DATABASE_BAK = DATABASE_DB + ".factory.bak"
 
 ASAR_PATH = r"C:\Program Files\SteelSeries\GG\resources\app.asar"
 ASAR_BAK = ASAR_PATH + ".factory.bak"
+
+
+def is_admin():
+    """True on non-Windows; on Windows, whether the process is elevated."""
+    if os.name != "nt":
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 def pad_to(target_bytes, new_bytes):
@@ -404,6 +415,9 @@ def main():
     args = parser.parse_args()
 
     if args.apply:
+        if not args.skip_ui_patch and not is_admin():
+            print("[!] app.asar lives in Program Files: re-run from an elevated terminal (Run as administrator), or use Apply_Trimmed_GG.bat.")
+            sys.exit(1)
         keep_eng = not args.disable_engine
         if not apply_trim(
             keep_engine=keep_eng,
@@ -419,6 +433,9 @@ def main():
             sys.exit(1)
         show_status()
     elif args.restore:
+        if not is_admin():
+            print("[!] Restoring app.asar in Program Files needs an elevated terminal (Run as administrator).")
+            sys.exit(1)
         if not restore_factory():
             sys.exit(1)
         show_status()
