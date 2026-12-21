@@ -15,6 +15,10 @@ Safe SteelSeries GG 126.0.0 Trimmer (ggez.db + surgical app.asar UI patch)
      to keep the narrow Sonar-only sidebar with the Settings button).
    - Redirects Home (/home), News (/news/*), Giveaways (/giveaways/*), and
      fallback (*) directly to Sonar.
+   - Login wall: getIsLoginSkipped selector always returns true, so the
+     route guard, startup saga, and Sonar component treat the session as
+     "login skipped" and never redirect to the sign-in screen. Pair with
+     --unlink-account so the core also sees a local guest user.
 
 Backups created automatically (first run):
    - C:\\ProgramData\\SteelSeries\\GG\\db\\ggez.db.factory.bak
@@ -22,7 +26,7 @@ Backups created automatically (first run):
 
 Usage:
   python trim_gg.py --status
-  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch]
+  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch] [--unlink-account]
   python trim_gg.py --restore
 """
 
@@ -101,6 +105,14 @@ def build_ui_patches(hide_sidebar=True):
             "Hide News from sidebar",
             b'w&&s.push(i.createElement(CMe,{key:"NEWS"}',
             b'0&&s.push(i.createElement(CMe,{key:"NEWS"}',
+        ),
+        (
+            "Login skipped (no account wall)",
+            b"getIsLoginSkipped:e=>e.loginSkipped",
+            pad_to(
+                b"getIsLoginSkipped:e=>e.loginSkipped",
+                b"getIsLoginSkipped:e=>!0",
+            ),
         ),
         (
             "Home redirect -> Sonar",
