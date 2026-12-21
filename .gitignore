@@ -7,8 +7,9 @@ __pycache__/
 *.bak
 *.bak.*
 
-# Logs
+# Logs & generated local certs
 *.log
+certs/
 
 # OS generated files
 Thumbs.db

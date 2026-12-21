@@ -1,98 +1,71 @@
-# 🎧 SteelSeries Sonar Lite
+# 🎧 SteelSeries Sonar Standalone & Trimmed GG
 
-> **Run SteelSeries Sonar as a lightweight, headless audio engine with minimal memory footprint (~240 MB instead of ~1.2 GB), without Moments, 3D Aim Trainer, and heavy Electron bloat.**
->
-> *Запуск звукового движка SteelSeries Sonar в ультра-легком фоновом режиме с экономией до 1 ГБ оперативной памяти и отключением всех лишних сервисов.*
+Два рабочих способа убрать всё лишнее из **SteelSeries GG 126.0.0** и оставить только **Sonar**:
+
+1. **✂️ Trimmed Official GG (`trim_gg.py`)** — официальный интерфейс Sonar на 100% ширины окна: без бокового меню, без `Moments`, `Aim Tools`, `Giveaways`, `Новости` и `Performance Coach`. Требует вход в бесплатный аккаунт SteelSeries (встроенное требование самого `SteelSeriesGGClient.exe`).
+2. **⭐ Standalone Web UI (`sonar_standalone.py`)** — запуск `SteelSeriesSonar.exe` напрямую без `SteelSeriesGGEZ`, `SteelSeriesGG`, `Engine`, `Prism`, `Moments` и `Electron` (~240 МБ RAM), со своей лёгкой локальной веб-панелью (`sonar_ui.html`).
 
 ---
 
-## ⚡ Comparison & Benchmarks / Сравнение производительности
+## Сравнение на SteelSeries GG 126.0.0
 
-| Metric / Параметр | Stock SteelSeries GG | 🎧 Sonar Lite (Pure) | 🚀 Improvement |
+| Параметр | Сток GG 126 | ✂️ Trimmed GG (`trim_gg.py`) | ⭐ Standalone (`sonar_standalone.py`) |
 | :--- | :--- | :--- | :--- |
-| **Active Processes** | 10–12 processes | **2 processes** | **-80% processes** |
-| **RAM Usage** | ~1,100 MB – 1,300 MB | **~240 MB** | **~1 GB RAM saved** |
-| **Electron UI Bloat** | ~800 MB (8 instances) | **0 MB (Terminated)** | **100% eliminated** |
-| **Video Capture (Moments)**| Active in background | **Disabled** | **0% GPU load** |
-| **Audio Processing (EQ / VAD)**| Fully working | **Fully working** | **Identical quality** |
-| **ClearCast AI Noise Removal** | Fully working | **Fully working** | **Identical quality** |
+| **Процессы в фоне** | 13 | 5 (`Sonar`, `GGEZ`, `GG`, `Engine`, `Prism`) | **1 (`SteelSeriesSonar.exe`)** + Python-хост |
+| **RAM в фоне** | **1,482.5 МБ** | ~495 МБ (без Electron) | **~240.7 МБ** (`Sonar` ~202 МБ + хост ~39 МБ) |
+| **Боковое меню / лишние вкладки** | 6 пунктов + реклама | **Полностью скрыты (чистый Sonar)** | Нет |
+| **`Moments` / `3DAT` / `Performance Coach`** | Установлены/активны | **Отключены** | **Не запускаются** |
+| **Аккаунт SteelSeries** | Требуется | Требуется для UI | Не требуется для локального API Sonar |
 
 ---
 
-## 💡 How It Works / Как это работает
+## ✂️ Режим 1: Trimmed Official GG
 
-SteelSeries GG is built on a multi-service architecture:
-1. **The Audio Engine (`SteelSeriesSonar.exe`)**: Written in .NET 8, controls the virtual audio devices (VAD) and audio processing objects (APO). It runs completely independently in the background and **does NOT need the graphical interface** to process sound.
-2. **The Heavy Bloatware (`SteelSeriesGGClient.exe`)**: An Electron (Chromium) wrapper running 7–8 sub-processes that consumes ~800–1000 MB RAM simply to display web UI, ads, and store news.
-3. **Extra Background Services**: Moments (`SteelSeriesCaptureSvc.exe` + FFmpeg), 3D Aim Trainer, and GameSense CV.
-
-**Sonar Lite** configures SteelSeries GG's internal database (`ggez.db`) and Windows autorun so that:
-* On Windows startup, only the headless supervisor and `SteelSeriesSonar` are launched.
-* Moments, 3D Aim Trainer, and automatic game scanning are disabled.
-* If you have no SteelSeries mouse/keyboard, the Engine module can also be disabled for maximum lightness.
-* **When you need to adjust EQ or devices**, you run `Open_Settings.bat`. Tweak your settings in the normal GG window, close it, and Sonar Lite automatically purges the heavy Electron processes while keeping your sound running!
-
----
-
-## 🚀 Quick Start / Быстрый запуск
-
-1. Download or clone this repository:
-   ```bash
-   git clone https://github.com/FyziGo/SteelSeries-Sonar-Lite.git
-   ```
-2. Right-click **`Setup_SonarLite.bat`** and select **Run as Administrator** (or just double-click it; it will prompt for elevation).
-3. Choose an option:
-   * **`[1] Enable Pure Sonar Mode`**: For users who only care about Sonar (headset only). Maximum lightness (~240 MB RAM).
-   * **`[2] Enable Sonar + Engine`**: Keeps SteelSeries Engine active if you also use a SteelSeries mouse, keyboard, or Prism RGB.
-   * **`[3] Open Settings`**: Launches the GG UI for configuration, then cleans up memory after you close it.
-   * **`[4] Check Status`**: Displays active processes, memory usage, and listening ports.
-   * **`[6] Restore Defaults`**: Reverts all changes back to factory SteelSeries GG settings at any time.
+- **`Apply_Trimmed_GG.bat`** *(запрашивает UAC)* — останавливает GG, создаёт бэкапы (`ggez.db.factory.bak`, `app.asar.factory.bak`), применяет урезку и запускает чистый полноэкранный Sonar:
+  - `ggez.db` *(файл `database.db` и его `sub_apps` не трогаются)*: отключает `moments`, `threeDAT`, `performanceCoach`, выключает `enableAutomaticGameScanning`, оставляет `side_nav = [sonar]`. `engine` остаётся включённым в фоне, потому что в GG 126.0.0 `SteelSeriesGGClient.exe` ждёт его сигнал `READY` на этапе `EngineStarted` (иначе окно висит на вечной загрузке).
+  - `app.asar` *(точный in-place патч той же длины байт-в-байт, без перепаковки)*: скрывает `Engine`, `Moments`, `Aim Tools`, `Giveaways`, `Новости`, полностью убирает левую панель и перенаправляет `/home`, `news/*`, `giveaways/*` и `*` сразу на `Sonar`.
+- **`Restore_Stock_GG.bat`** *(запрашивает UAC)* — полностью откатывает `ggez.db`, `database.db` (если есть бэкап) и `app.asar` к заводскому состоянию.
+- **CLI:**
+  ```powershell
+  python trim_gg.py --status
+  python trim_gg.py --apply --keep-sidebar   # оставить узкую панель с иконкой настроек
+  python trim_gg.py --restore
+  ```
 
 ---
 
-## 🛠 Script Components / Состав проекта
+## ⭐ Режим 2: Standalone Web UI
 
-* **`Setup_SonarLite.bat`**: Interactive console menu for one-click configuration.
-* **`SonarLite.ps1`**: Main PowerShell engine that controls processes, Windows autorun, and orchestrates the setup.
-* **`sonar_lite.py`**: Safe SQLite database configurator that toggles `sub_apps` and handles automatic backups (`.bak`).
-* **`Open_Settings.bat`**: Fast shortcut to open settings and auto-purge Electron memory when finished.
-* **`Clean_GUI.bat`**: Instant one-click memory cleaner to purge any leftover `SteelSeriesGGClient.exe` processes.
-
----
-
-## 📖 CLI Usage (for Advanced Users / PowerShell)
-
-You can run `SonarLite.ps1` directly from an elevated PowerShell prompt:
-
-```powershell
-# Apply Pure Sonar mode (Headset only)
-.\SonarLite.ps1 debloat
-
-# Apply Sonar mode but keep Engine active (for SS mice/keyboards)
-.\SonarLite.ps1 keep-engine
-
-# View active processes and RAM consumption
-.\SonarLite.ps1 status
-
-# Open Settings and purge GUI after closing
-.\SonarLite.ps1 config
-
-# Restore factory settings from backup
-.\SonarLite.ps1 restore
-```
+- **`Start_Sonar_Standalone.bat`** — останавливает GG, поднимает локальный HTTPS+WSS хост для `SteelSeriesSonar.exe` и открывает лёгкую веб-панель управления (`sonar_ui.html`, через Edge `--app` без Electron).
+- **`Open_Sonar_UI.bat`** — мгновенно открывает веб-панель (`http://127.0.0.1:47319`).
+- **`Stop_Sonar_Standalone.bat`** — чисто останавливает хост и `SteelSeriesSonar.exe`.
+- **Возможности веб-панели:**
+  - **Микшер**: Master / Game / Chat / Media / Aux / Mic, mute, ChatMix, Classic / Streamer
+  - **Микрофон**: ClearCast AI, Noise Reduction, Impact Noise Reduction, Volume Stabilizer, Noise Gate, Auto Noise Gate, Acoustic Echo Canceling, 14 пресетов, 10-полосный EQ, тест записи
+  - **Каналы (Game / Chat / Media / Aux)**: поиск по пресетам, 10-полосный EQ с кривой АЧХ, Bass/Treble/Voice Clarity, Smart Volume, Spatial Audio, Reverb
+  - **Устройства**: переключение устройств вывода/ввода, Link All, Fallback
+- **Автозапуск (по желанию):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\Setup_Standalone.ps1 enable-autorun
+  powershell -ExecutionPolicy Bypass -File .\Setup_Standalone.ps1 status
+  powershell -ExecutionPolicy Bypass -File .\Setup_Standalone.ps1 restore-gg-autorun
+  ```
 
 ---
 
-## ❓ FAQ / Частые вопросы
+## 📄 Состав проекта
 
-#### Will my equalizer presets, ClearCast AI, and virtual channels still work?
-**Yes.** All virtual channels (*Gaming, Chat, Media, Aux, Mic*), EQ profiles, spatial audio, and ClearCast AI noise cancellation are handled by `SteelSeriesSonar.exe` and the Windows APO driver. They continue working normally.
-
-#### How do I change sound settings or EQ curves?
-Run **`Open_Settings.bat`**. It will open the official SteelSeries GG interface. Make any changes you want, then close the GG window and press Enter in the terminal to clean up the ~800 MB Electron memory.
-
-#### Can I undo the changes?
-**Yes.** Every time Sonar Lite makes a change, it creates automatic backups of `ggez.db` and `database.db`. You can select **`[6] Restore Factory Defaults`** in the menu at any time to return to stock behavior.
+| Файл | Назначение |
+| :--- | :--- |
+| `trim_gg.py` | Безопасный патчер `ggez.db` + `app.asar` для Trimmed Official GG |
+| `Apply_Trimmed_GG.bat` | Применить Trimmed GG и запустить чистый Sonar |
+| `Restore_Stock_GG.bat` | Полный откат к заводскому SteelSeries GG |
+| `sonar_standalone.py` | Автономный хост для `SteelSeriesSonar.exe` и сервер веб-панели |
+| `sonar_ui.html` | Лёгкий интерфейс управления Sonar (микшер, микрофон, EQ, устройства) |
+| `Start_Sonar_Standalone.bat` | Запуск автономного Sonar с веб-панелью |
+| `Open_Sonar_UI.bat` | Открыть веб-панель |
+| `Stop_Sonar_Standalone.bat` | Остановить автономный Sonar |
+| `Setup_Standalone.ps1` | Управление автозапуском Standalone-режима |
 
 ---
 
