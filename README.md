@@ -1,24 +1,23 @@
 # 🎧 SteelSeries Sonar Lite & Trimmed GG
 
-Три рабочих способа убрать всё лишнее из **SteelSeries GG 126.0.0** и оставить только **Sonar**:
+Два рабочих способа убрать всё лишнее из **SteelSeries GG 126.0.0** и оставить только **Sonar**:
 
 1. **⚡ Lite Go Host + Original UI (`sonar_host.exe` + `trim_gg.py`)** — **рекомендуемый режим**: в фоне работают всего **2 процесса** (`SteelSeriesSonar.exe` + `sonar_host.exe` без `GGEZ`, `GG`, `Engine`, `Prism`, `Moments` и `Electron`), а по требованию открывается **настоящий оригинальный русский интерфейс Sonar** на 100% ширины окна.
 2. **✂️ Trimmed Official GG (`trim_gg.py`)** — официальный GG с вырезанными `Engine`, `Prism`, `Moments`, `Aim Tools`, `Performance Coach`, аккаунтом, боковым меню, рекламой, интернетом (Firewall) и автообновлением.
-3. **🌐 Standalone Web UI (`sonar_standalone.py`)** — автономный Python-хост со своей лёгкой веб-панелью (`sonar_ui.html`).
 
 ---
 
 ## Сравнение на SteelSeries GG 126.0.0
 
-| Параметр | Сток GG 126 | ✂️ Trimmed GG (без `Engine`/`Prism`) | ⚡ **Go Host + Original UI** | 🌐 Standalone Web UI |
-| :--- | :--- | :--- | :--- | :--- |
-| **Процессы в фоне** | 13 | 3 (`Sonar`, `GGEZ`, `GG`) | **2 (`Sonar`, `sonar_host.exe`)** | 2 (`Sonar`, Python-хост) |
-| **RAM в фоне (WorkingSet)** | **1,482.5 МБ** | 390 МБ | **~185–214 МБ** (`sonar_host` ~14 МБ) | ~240.7 МБ |
-| **RAM в фоне (Private)** | — | **141 МБ** | **~113–140 МБ** | — |
-| **Интерфейс** | Полный GG + реклама | Оригинальный Sonar (весь экран) | **Оригинальный Sonar по требованию** | Локальная веб-панель |
-| **Боковое меню / Учётная запись / `InAppToast`** | Есть | **Вырезаны** | **Вырезаны** | Нет |
-| **Интернет и автообновление** | Активны | **Заблокированы (Firewall + служба)** | **Заблокированы** (заглушки + Firewall) | Заглушены локально |
-| **Аккаунт SteelSeries** | Требуется | **Не требуется** | **Не требуется** | **Не требуется** |
+| Параметр | Сток GG 126 | ✂️ Trimmed GG (без `Engine`/`Prism`) | ⚡ **Go Host + Original UI** |
+| :--- | :--- | :--- | :--- |
+| **Процессы в фоне** | 13 | 3 (`Sonar`, `GGEZ`, `GG`) | **2 (`Sonar`, `sonar_host.exe`)** |
+| **RAM в фоне (WorkingSet)** | **1,482.5 МБ** | 390 МБ | **~185–214 МБ** (`sonar_host` ~14 МБ) |
+| **RAM в фоне (Private)** | — | **141 МБ** | **~113–140 МБ** |
+| **Интерфейс** | Полный GG + реклама | Оригинальный Sonar (весь экран) | **Оригинальный Sonar по требованию** |
+| **Боковое меню / Учётная запись / `InAppToast`** | Есть | **Вырезаны** | **Вырезаны** |
+| **Интернет и автообновление** | Активны | **Заблокированы (Firewall + служба)** | **Заблокированы** (заглушки + Firewall) |
+| **Аккаунт SteelSeries** | Требуется | **Не требуется** | **Не требуется** |
 
 ---
 
@@ -81,15 +80,6 @@ powershell -ExecutionPolicy Bypass -File .\Setup_Host.ps1 restore-gg-autorun
 
 ---
 
-## 🌐 Режим 3: Standalone Web UI (`sonar_standalone.py`)
-
-- **`Start_Sonar_Standalone.bat`** — останавливает GG, поднимает локальный Python HTTPS+WSS хост для `SteelSeriesSonar.exe` и открывает веб-панель (`sonar_ui.html`, через Edge `--app` без Electron).
-- **`Open_Sonar_UI.bat`** — открывает веб-панель (`http://127.0.0.1:47319`).
-- **`Stop_Sonar_Standalone.bat`** — останавливает хост и `SteelSeriesSonar.exe`.
-- **Автозапуск:** `powershell -ExecutionPolicy Bypass -File .\Setup_Standalone.ps1 enable-autorun`
-
----
-
 ## 📄 Состав проекта
 
 | Файл | Назначение |
@@ -101,10 +91,6 @@ powershell -ExecutionPolicy Bypass -File .\Setup_Host.ps1 restore-gg-autorun
 | `trim_gg.py` | Патчер `ggez.db`, `app.asar`, Firewall и службы автообновлений |
 | `Apply_Trimmed_GG.bat` | Применить Trimmed GG и все патчи `app.asar` |
 | `Restore_Stock_GG.bat` | Полный откат к заводскому SteelSeries GG |
-| `sonar_standalone.py` | Python-хост для `SteelSeriesSonar.exe` и сервер веб-панели |
-| `sonar_ui.html` | Лёгкий веб-интерфейс управления Sonar |
-| `Start_Sonar_Standalone.bat` / `Open_Sonar_UI.bat` / `Stop_Sonar_Standalone.bat` | Управление Standalone Web UI |
-| `Setup_Standalone.ps1` | Управление автозапуском Standalone Web UI |
 
 ---
 
