@@ -2,9 +2,9 @@
 Safe SteelSeries GG 126.0.0 Trimmer (ggez.db + surgical app.asar UI patch)
 ==========================================================================
 1. ggez.db (NEVER touches database.db, where sonar=0 in GG 126.0.0):
-   - sub_apps: keeps sonar, oldGG, and engine enabled (engine is required in
-     background so SteelSeriesGGClient finishes UI Initialization step:
-     EngineStarted without hanging on an infinite loading spinner).
+   - Optional --disable-engine: disables 'engine' in ggez.db (removes
+     SteelSeriesEngine.exe + SteelSeriesPrism.exe) and patches render/879.js
+     to skip the EngineStarted, DeviceScan, and FETCH_DEVICES startup waits.
    - sub_apps: disables moments, threeDAT (Aim Tools), performanceCoach.
    - side_nav: keeps only sonar.
    - application_settings: enableAutomaticGameScanning = 'False'.
@@ -13,6 +13,9 @@ Safe SteelSeries GG 126.0.0 Trimmer (ggez.db + surgical app.asar UI patch)
    - Hides sidebar buttons: Engine, Moments, Aim Tools, Giveaways, News.
    - Hides the entire left sidebar (Sonar fills 100% width; pass --keep-sidebar
      to keep the narrow Sonar-only sidebar with the Settings button).
+   - Settings cleanup: hides "My Account" tab (keeps Sonar Shortcuts & Overlays
+     visible) and hides the "Log out" button.
+   - Promo cleanup: skips fetching and rendering Sonar's Contentful InAppToast.
    - Redirects Home (/home), News (/news/*), Giveaways (/giveaways/*), and
      fallback (*) directly to Sonar.
    - Login wall: getIsLoggedIn selector always returns true and
@@ -28,7 +31,9 @@ Backups created automatically (first run):
 
 Usage:
   python trim_gg.py --status
-  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch] [--unlink-account]
+  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch] [--unlink-account] [--block-network]
+  python trim_gg.py --block-network
+  python trim_gg.py --unblock-network
   python trim_gg.py --restore
 """
 
@@ -39,6 +44,7 @@ import os
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 
 PROGRAM_DATA = os.environ.get("ProgramData", r"C:\ProgramData")
@@ -50,6 +56,30 @@ DATABASE_BAK = DATABASE_DB + ".factory.bak"
 
 ASAR_PATH = r"C:\Program Files\SteelSeries\GG\resources\app.asar"
 ASAR_BAK = ASAR_PATH + ".factory.bak"
+
+GG_ROOT = r"C:\Program Files\SteelSeries\GG"
+FW_GROUP = "SteelSeries-GG-Offline"
+
+NETWORK_BLOCK_EXES = [
+    r"SteelSeriesGG.exe",
+    r"SteelSeriesGGClient.exe",
+    r"SteelSeriesGGEZ.exe",
+    r"apps\engine\SteelSeriesEngine.exe",
+    r"apps\engine\SSOverlay.exe",
+    r"apps\engine\prism\SteelSeriesPrism.exe",
+    r"apps\engine\engineApps\audiovisualizer\AudioSync.exe",
+    r"apps\engine\engineApps\discord\gamesense-discord-x64.exe",
+    r"apps\engine\engineApps\now-playing\now-playing.exe",
+    r"apps\sonar\SteelSeriesSonar.exe",
+    r"apps\moments\SteelSeriesMoments.exe",
+    r"apps\moments\SteelSeriesCaptureSvc.exe",
+    r"apps\moments\crashpad_handler.exe",
+    r"apps\performanceCoach\SteelSeriesPerformanceCoachLauncher.exe",
+    r"apps\threeDAT\SteelSeries3DATLauncher.exe",
+    r"cvgamesense\SteelSeriesCVGameSense.exe",
+    r"updateService\SteelSeriesGGUpdateService.exe",
+    r"updateService\SteelSeriesGGUpdateServiceProxy.exe",
+]
 
 
 def is_admin():
@@ -93,6 +123,20 @@ def build_ui_patches(hide_sidebar=True):
     )
     new_giveaways_route = b'i.createElement(h.qh,{path:"giveaways/*",element:i.createElement(Zye)})'
 
+    old_settings_filter = (
+        b"if(e.requireLoggedIn&&!n)return null;if(e.windowsOnly&&(0,m.cX)())return null;"
+    )
+    new_settings_filter = (
+        b"if(e.key===fa.SettingsPage.MyAccount||e.windowsOnly&&(0,m.cX)())return null;"
+    )
+
+    old_settings_logout = (
+        b'C,n&&i.createElement(i.Fragment,null,i.createElement(gh,null),i.createElement(g.LpM,{selected:!1,onClick:()=>f(!0),"data-test-id":"settings-logout"}'
+    )
+    new_settings_logout = (
+        b'C,!1&&i.createElement(i.Fragment,null,i.createElement(gh,null),i.createElement(g.LpM,{selected:0,onClick:()=>f(!0),"data-test-id":"settings-logout"}'
+    )
+
     patches = [
         (
             "Hide Engine from sidebar",
@@ -134,6 +178,26 @@ def build_ui_patches(hide_sidebar=True):
                 b"getIsLoginSkipped:e=>e.loginSkipped",
                 b"getIsLoginSkipped:e=>!1",
             ),
+        ),
+        (
+            "Hide My Account tab in Settings",
+            old_settings_filter,
+            pad_to(old_settings_filter, new_settings_filter),
+        ),
+        (
+            "Hide Log out button in Settings",
+            old_settings_logout,
+            new_settings_logout,
+        ),
+        (
+            "Disable Sonar InAppToast fetch (Contentful promo)",
+            b"o&&(v(),f(),$(a))",
+            b"o&&(v(),0  ,$(a))",
+        ),
+        (
+            "Hide Sonar InAppToast promo popup",
+            b"ne&&!ie&&oe&&i.createElement(Hye",
+            b"!1&&!ie&&oe&&i.createElement(Hye",
         ),
         (
             "Home redirect -> Sonar",
@@ -190,16 +254,51 @@ def ensure_factory_backup_db():
         print(f"[*] Using existing DB factory backup: {GGEZ_BAK}")
 
 
-def get_asar_render_index_range(path):
+def build_engine_bypass_patches():
+    old_engine_wait = (
+        b"let w=yield(0,a.s)(i);for(;w.payload.app!==f.O.Engine||!w.payload.isEnabled;)w=yield(0,a.s)(i);"
+    )
+    old_device_wait = (
+        b"let C=yield(0,a.s)(u);for(;!C.startupAllowed;)C=yield(0,a.s)(u);"
+    )
+    old_fetch_devices_wait = (
+        b"function*w(){(yield(0,n.Lt)(l.xF))||(yield(0,n.s)([g,f]))}"
+    )
+    return [
+        (
+            "Skip EngineStarted wait (render/879.js)",
+            old_engine_wait,
+            pad_comment(old_engine_wait, b""),
+        ),
+        (
+            "Skip DeviceScan startupAllowed wait (render/879.js)",
+            old_device_wait,
+            pad_comment(old_device_wait, b""),
+        ),
+        (
+            "Skip FETCH_DEVICES wait in X.HG (render/879.js)",
+            old_fetch_devices_wait,
+            pad_comment(old_fetch_devices_wait, b"function*w(){}"),
+        ),
+    ]
+
+
+def get_asar_file_range(path, *parts):
     with open(path, "rb") as f:
         _, hdr_total, _, json_len = struct.unpack("<IIII", f.read(16))
         hdr = json.loads(f.read(json_len).decode("utf-8"))
         base_off = 8 + hdr_total
-        node = hdr["files"]["render"]["files"]["index.js"]
+        node = hdr
+        for part in parts:
+            node = node["files"][part]
         return base_off + int(node["offset"]), int(node["size"])
 
 
-def patch_asar(hide_sidebar=True):
+def get_asar_render_index_range(path):
+    return get_asar_file_range(path, "render", "index.js")
+
+
+def patch_asar(hide_sidebar=True, disable_engine_wait=False):
     if not os.path.isfile(ASAR_PATH):
         print(f"[!] app.asar not found at {ASAR_PATH}")
         return False
@@ -236,7 +335,32 @@ def patch_asar(hide_sidebar=True):
         f.seek(offset)
         f.write(js)
 
-    print(f"[+] Patched {applied}/{len(patches)} UI items in app.asar (identical file size & offsets).")
+    print(f"[+] Patched {applied}/{len(patches)} UI items in render/index.js (identical file size & offsets).")
+
+    if disable_engine_wait:
+        e_patches = build_engine_bypass_patches()
+        e_off, e_size = get_asar_file_range(ASAR_BAK, "render", "879.js")
+        with open(ASAR_BAK, "rb") as f:
+            f.seek(e_off)
+            e_js = f.read(e_size)
+        e_applied = 0
+        for label, old, new in e_patches:
+            assert len(old) == len(new), f"Length mismatch for {label}: {len(old)} != {len(new)}"
+            cnt = e_js.count(old)
+            if cnt == 1:
+                e_js = e_js.replace(old, new, 1)
+                e_applied += 1
+                print(f"  [+] {label}")
+            else:
+                print(f"  [!] Skipped '{label}' (expected 1 match, found {cnt})")
+        if e_applied > 0:
+            with open(ASAR_PATH, "r+b") as f:
+                f.seek(e_off)
+                f.write(e_js)
+            print(f"[+] Patched {e_applied}/{len(e_patches)} startup wait items in render/879.js.")
+        if e_applied != len(e_patches):
+            print("[!] Warning: not all Engine startup waits matched; UI may stall if Engine is disabled.")
+
     return True
 
 
@@ -259,8 +383,15 @@ def check_asar_status():
         f.seek(offset)
         js = f.read(size)
     patched = sum(1 for _, _, new in patches if js.count(new) == 1)
+    e_patches = build_engine_bypass_patches()
+    e_off, e_size = get_asar_file_range(ASAR_PATH, "render", "879.js")
+    with open(ASAR_PATH, "rb") as f:
+        f.seek(e_off)
+        e_js = f.read(e_size)
+    e_patched = sum(1 for _, _, new in e_patches if e_js.count(new) == 1)
     print("\n=== app.asar UI patch ===")
-    print(f"  Patched rules: {patched}/{len(patches)}")
+    print(f"  render/index.js rules: {patched}/{len(patches)}")
+    print(f"  render/879.js (Engine bypass): {e_patched}/{len(e_patches)}")
     print(f"  Factory backup present: {os.path.isfile(ASAR_BAK)}")
 
 
@@ -324,6 +455,84 @@ def check_account_status():
         con.close()
 
 
+def _run_ps(script):
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def _ps_quote(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def block_network():
+    exes = []
+    for rel in NETWORK_BLOCK_EXES:
+        full = os.path.join(GG_ROOT, rel)
+        if os.path.isfile(full):
+            exes.append((rel, full))
+    if not exes:
+        print(f"[!] No SteelSeries executables found under {GG_ROOT}")
+        return False
+
+    # Idempotent: clear existing rules in our group first
+    _run_ps(f"Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue")
+
+    cmds = []
+    for rel, full in exes:
+        name = f"{FW_GROUP}: {rel}"
+        cmds.append(
+            "New-NetFirewallRule "
+            f"-DisplayName {_ps_quote(name)} "
+            f"-Group {_ps_quote(FW_GROUP)} "
+            "-Direction Outbound -Action Block -Profile Any -Enabled True "
+            f"-Program {_ps_quote(full)} -ErrorAction Stop | Out-Null"
+        )
+    res = _run_ps("; ".join(cmds))
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        print(f"[!] Failed to create firewall rules: {err}")
+        return False
+
+    print(f"[+] Blocked outbound internet for {len(exes)} SteelSeries executables (group: {FW_GROUP}).")
+    print("[*] Localhost (127.0.0.1) IPC between Sonar and GGClient remains allowed by Windows Firewall.")
+    return True
+
+
+def unblock_network():
+    res = _run_ps(
+        f"$r = Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue; "
+        "if ($r) { $n = ($r | Measure-Object).Count; $r | Remove-NetFirewallRule -ErrorAction Stop; Write-Output $n } "
+        "else { Write-Output 0 }"
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        print(f"[!] Failed to remove firewall rules: {err}")
+        return False
+    cnt = (res.stdout or "0").strip()
+    if cnt != "0":
+        print(f"[+] Removed {cnt} firewall block rule(s) (group: {FW_GROUP}).")
+    else:
+        print(f"[-] No firewall block rules found (group: {FW_GROUP}).")
+    return True
+
+
+def check_network_status():
+    res = _run_ps(
+        f"$r = Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue; "
+        "if ($r) { ($r | Measure-Object).Count } else { 0 }"
+    )
+    print("\n=== Windows Firewall (offline block) ===")
+    if res.returncode != 0:
+        print("  Status: unavailable")
+        return
+    cnt = (res.stdout or "0").strip()
+    print(f"  Active block rules ({FW_GROUP}): {cnt}/{len(NETWORK_BLOCK_EXES)}")
+
+
 def show_status():
     if not os.path.isfile(GGEZ_DB):
         print(f"[!] ggez.db not found at {GGEZ_DB}")
@@ -344,6 +553,7 @@ def show_status():
     print(f"\nDB factory backup present: {os.path.isfile(GGEZ_BAK)}")
     check_account_status()
     check_asar_status()
+    check_network_status()
 
 
 def apply_trim(keep_engine=True, keep_nav=False, skip_ui_patch=False, hide_sidebar=True, unlink_account=False):
@@ -365,7 +575,7 @@ def apply_trim(keep_engine=True, keep_nav=False, skip_ui_patch=False, hide_sideb
             print("[+] Kept 'engine' enabled in background (required for official GG UI).")
         else:
             cur.execute("UPDATE sub_apps SET is_enabled = 0, auto_start = 0 WHERE name = 'engine'")
-            print("[+] Disabled 'engine' (WARNING: official GG UI will hang on spinner).")
+            print("[+] Disabled 'engine' (SteelSeriesEngine + SteelSeriesPrism will not start).")
 
         cur.execute(
             "UPDATE application_settings SET value = 'False' WHERE key = 'enableAutomaticGameScanning'"
@@ -389,7 +599,7 @@ def apply_trim(keep_engine=True, keep_nav=False, skip_ui_patch=False, hide_sideb
         unlink_account_local()
 
     if not skip_ui_patch:
-        patch_asar(hide_sidebar=hide_sidebar)
+        patch_asar(hide_sidebar=hide_sidebar, disable_engine_wait=not keep_engine)
 
     return True
 
@@ -408,6 +618,7 @@ def restore_factory():
         ok = True
     if restore_asar():
         ok = True
+    unblock_network()
     return ok
 
 
@@ -421,12 +632,14 @@ def main():
     parser.add_argument("--keep-nav", action="store_true")
     parser.add_argument("--skip-ui-patch", action="store_true")
     parser.add_argument("--unlink-account", action="store_true", help="Clear tokens & set local guest user 'Sonar' (loginSkipped)")
+    parser.add_argument("--block-network", action="store_true", help="Block outbound internet for SteelSeries GG executables via Windows Firewall")
+    parser.add_argument("--unblock-network", action="store_true", help="Remove SteelSeries GG Windows Firewall block rules")
     parser.add_argument("--restore", action="store_true")
     args = parser.parse_args()
 
     if args.apply:
-        if not args.skip_ui_patch and not is_admin():
-            print("[!] app.asar lives in Program Files: re-run from an elevated terminal (Run as administrator), or use Apply_Trimmed_GG.bat.")
+        if (not args.skip_ui_patch or args.block_network) and not is_admin():
+            print("[!] app.asar / Windows Firewall changes require an elevated terminal (Run as administrator), or use Apply_Trimmed_GG.bat.")
             sys.exit(1)
         keep_eng = not args.disable_engine
         if not apply_trim(
@@ -436,6 +649,23 @@ def main():
             hide_sidebar=not args.keep_sidebar,
             unlink_account=args.unlink_account,
         ):
+            sys.exit(1)
+        if args.block_network:
+            if not block_network():
+                sys.exit(1)
+        show_status()
+    elif args.block_network:
+        if not is_admin():
+            print("[!] Adding Windows Firewall rules requires an elevated terminal (Run as administrator).")
+            sys.exit(1)
+        if not block_network():
+            sys.exit(1)
+        show_status()
+    elif args.unblock_network:
+        if not is_admin():
+            print("[!] Removing Windows Firewall rules requires an elevated terminal (Run as administrator).")
+            sys.exit(1)
+        if not unblock_network():
             sys.exit(1)
         show_status()
     elif args.unlink_account:
