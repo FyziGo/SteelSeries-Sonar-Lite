@@ -14,7 +14,8 @@ cd /d "%~dp0"
 echo [*] Stopping SteelSeries processes...
 powershell -NoProfile -Command "Get-Process -Name 'SteelSeriesGGClient','SteelSeriesGG','SteelSeriesGGEZ','SteelSeriesEngine','SteelSeriesPrism','SteelSeriesSonar','SteelSeriesCaptureSvc' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2"
 
-echo [*] Applying safe trim (fullscreen Sonar, no sidebar, no Engine/Prism, firewall offline)...
+:: Auto-update blocking is ON by default; add --keep-updates below to allow updates.
+echo [*] Applying safe trim (fullscreen Sonar, no sidebar, no Engine/Prism, firewall offline, no auto-update)...
 python "%~dp0trim_gg.py" --apply --disable-engine --block-network
 if %errorlevel% neq 0 (
     echo [!] Trim failed.

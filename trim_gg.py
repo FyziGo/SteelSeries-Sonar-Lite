@@ -31,9 +31,11 @@ Backups created automatically (first run):
 
 Usage:
   python trim_gg.py --status
-  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch] [--unlink-account] [--block-network]
+  python trim_gg.py --apply [--keep-sidebar] [--disable-engine] [--keep-nav] [--skip-ui-patch] [--unlink-account] [--block-network] [--keep-updates]
   python trim_gg.py --block-network
   python trim_gg.py --unblock-network
+  python trim_gg.py --disable-updates
+  python trim_gg.py --enable-updates
   python trim_gg.py --restore
 """
 
@@ -59,6 +61,8 @@ ASAR_BAK = ASAR_PATH + ".factory.bak"
 
 GG_ROOT = r"C:\Program Files\SteelSeries\GG"
 FW_GROUP = "SteelSeries-GG-Offline"
+UPDATE_FW_GROUP = "SteelSeries-GG-NoUpdates"
+UPDATE_SERVICE_NAME = "SteelSeriesGGUpdateServiceProxy"
 
 NETWORK_BLOCK_EXES = [
     r"SteelSeriesGG.exe",
@@ -77,6 +81,9 @@ NETWORK_BLOCK_EXES = [
     r"apps\performanceCoach\SteelSeriesPerformanceCoachLauncher.exe",
     r"apps\threeDAT\SteelSeries3DATLauncher.exe",
     r"cvgamesense\SteelSeriesCVGameSense.exe",
+]
+
+UPDATE_EXES = [
     r"updateService\SteelSeriesGGUpdateService.exe",
     r"updateService\SteelSeriesGGUpdateServiceProxy.exe",
 ]
@@ -468,69 +475,146 @@ def _ps_quote(s):
     return "'" + s.replace("'", "''") + "'"
 
 
-def block_network():
+def _set_fw_block_group(group, rel_paths):
     exes = []
-    for rel in NETWORK_BLOCK_EXES:
+    for rel in rel_paths:
         full = os.path.join(GG_ROOT, rel)
         if os.path.isfile(full):
             exes.append((rel, full))
     if not exes:
-        print(f"[!] No SteelSeries executables found under {GG_ROOT}")
-        return False
+        print(f"[!] No SteelSeries executables found under {GG_ROOT} for group {group}")
+        return False, 0
 
-    # Idempotent: clear existing rules in our group first
-    _run_ps(f"Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue")
+    # Idempotent: clear existing rules in this group first
+    _run_ps(f"Get-NetFirewallRule -Group {_ps_quote(group)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue")
 
     cmds = []
     for rel, full in exes:
-        name = f"{FW_GROUP}: {rel}"
+        name = f"{group}: {rel}"
         cmds.append(
             "New-NetFirewallRule "
             f"-DisplayName {_ps_quote(name)} "
-            f"-Group {_ps_quote(FW_GROUP)} "
+            f"-Group {_ps_quote(group)} "
             "-Direction Outbound -Action Block -Profile Any -Enabled True "
             f"-Program {_ps_quote(full)} -ErrorAction Stop | Out-Null"
         )
     res = _run_ps("; ".join(cmds))
     if res.returncode != 0:
         err = (res.stderr or res.stdout or "").strip()
-        print(f"[!] Failed to create firewall rules: {err}")
-        return False
-
-    print(f"[+] Blocked outbound internet for {len(exes)} SteelSeries executables (group: {FW_GROUP}).")
-    print("[*] Localhost (127.0.0.1) IPC between Sonar and GGClient remains allowed by Windows Firewall.")
-    return True
+        print(f"[!] Failed to create firewall rules ({group}): {err}")
+        return False, 0
+    return True, len(exes)
 
 
-def unblock_network():
+def _remove_fw_group(group):
     res = _run_ps(
-        f"$r = Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue; "
+        f"$r = Get-NetFirewallRule -Group {_ps_quote(group)} -ErrorAction SilentlyContinue; "
         "if ($r) { $n = ($r | Measure-Object).Count; $r | Remove-NetFirewallRule -ErrorAction Stop; Write-Output $n } "
         "else { Write-Output 0 }"
     )
     if res.returncode != 0:
         err = (res.stderr or res.stdout or "").strip()
-        print(f"[!] Failed to remove firewall rules: {err}")
+        print(f"[!] Failed to remove firewall rules ({group}): {err}")
         return False
     cnt = (res.stdout or "0").strip()
     if cnt != "0":
-        print(f"[+] Removed {cnt} firewall block rule(s) (group: {FW_GROUP}).")
+        print(f"[+] Removed {cnt} firewall block rule(s) (group: {group}).")
     else:
-        print(f"[-] No firewall block rules found (group: {FW_GROUP}).")
+        print(f"[-] No firewall block rules found (group: {group}).")
     return True
 
 
-def check_network_status():
+def _count_fw_group(group):
     res = _run_ps(
-        f"$r = Get-NetFirewallRule -Group {_ps_quote(FW_GROUP)} -ErrorAction SilentlyContinue; "
+        f"$r = Get-NetFirewallRule -Group {_ps_quote(group)} -ErrorAction SilentlyContinue; "
         "if ($r) { ($r | Measure-Object).Count } else { 0 }"
     )
-    print("\n=== Windows Firewall (offline block) ===")
     if res.returncode != 0:
+        return None
+    return (res.stdout or "0").strip()
+
+
+def block_network():
+    ok, cnt = _set_fw_block_group(FW_GROUP, NETWORK_BLOCK_EXES)
+    if not ok:
+        return False
+    print(f"[+] Blocked outbound internet for {cnt} SteelSeries executables (group: {FW_GROUP}).")
+    print("[*] Localhost (127.0.0.1) IPC between Sonar and GGClient remains allowed by Windows Firewall.")
+    return True
+
+
+def unblock_network():
+    return _remove_fw_group(FW_GROUP)
+
+
+def disable_updates():
+    res = _run_ps(
+        f"$s = Get-Service -Name {_ps_quote(UPDATE_SERVICE_NAME)} -ErrorAction SilentlyContinue; "
+        "if ($s) { "
+        "  if ($s.Status -eq 'Running') { Stop-Service -Name $s.Name -Force -ErrorAction SilentlyContinue }; "
+        "  Set-Service -Name $s.Name -StartupType Disabled -ErrorAction Stop; "
+        "  Write-Output 'disabled' "
+        "} else { Write-Output 'missing' }"
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        print(f"[!] Failed to disable service {UPDATE_SERVICE_NAME}: {err}")
+        return False
+    svc_state = (res.stdout or "").strip()
+    if svc_state == "disabled":
+        print(f"[+] Stopped and disabled service {UPDATE_SERVICE_NAME}.")
+    else:
+        print(f"[-] Service {UPDATE_SERVICE_NAME} not found (skipped).")
+
+    ok, cnt = _set_fw_block_group(UPDATE_FW_GROUP, UPDATE_EXES)
+    if not ok:
+        return False
+    print(f"[+] Blocked auto-update executables ({cnt} rule(s), group: {UPDATE_FW_GROUP}).")
+    return True
+
+
+def enable_updates():
+    ok_fw = _remove_fw_group(UPDATE_FW_GROUP)
+    res = _run_ps(
+        f"$s = Get-Service -Name {_ps_quote(UPDATE_SERVICE_NAME)} -ErrorAction SilentlyContinue; "
+        "if ($s) { "
+        "  Set-Service -Name $s.Name -StartupType Manual -ErrorAction Stop; "
+        "  Write-Output 'manual' "
+        "} else { Write-Output 'missing' }"
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        print(f"[!] Failed to restore service {UPDATE_SERVICE_NAME}: {err}")
+        return False
+    svc_state = (res.stdout or "").strip()
+    if svc_state == "manual":
+        print(f"[+] Restored service {UPDATE_SERVICE_NAME} startup type to Manual.")
+    else:
+        print(f"[-] Service {UPDATE_SERVICE_NAME} not found (skipped).")
+    return ok_fw
+
+
+def check_network_status():
+    cnt = _count_fw_group(FW_GROUP)
+    print("\n=== Windows Firewall (offline block) ===")
+    if cnt is None:
         print("  Status: unavailable")
         return
-    cnt = (res.stdout or "0").strip()
     print(f"  Active block rules ({FW_GROUP}): {cnt}/{len(NETWORK_BLOCK_EXES)}")
+
+
+def check_updates_status():
+    res = _run_ps(
+        f"$s = Get-Service -Name {_ps_quote(UPDATE_SERVICE_NAME)} -ErrorAction SilentlyContinue; "
+        "if ($s) { Write-Output ($s.StartType.ToString() + ' (' + $s.Status.ToString() + ')') } "
+        "else { Write-Output 'not found' }"
+    )
+    svc_info = (res.stdout or "unavailable").strip() if res.returncode == 0 else "unavailable"
+    cnt = _count_fw_group(UPDATE_FW_GROUP)
+    fw_info = f"{cnt}/{len(UPDATE_EXES)}" if cnt is not None else "unavailable"
+    print("\n=== Auto-update protection ===")
+    print(f"  Service {UPDATE_SERVICE_NAME}: {svc_info}")
+    print(f"  Update firewall rules ({UPDATE_FW_GROUP}): {fw_info}")
 
 
 def show_status():
@@ -554,6 +638,7 @@ def show_status():
     check_account_status()
     check_asar_status()
     check_network_status()
+    check_updates_status()
 
 
 def apply_trim(keep_engine=True, keep_nav=False, skip_ui_patch=False, hide_sidebar=True, unlink_account=False):
@@ -619,6 +704,7 @@ def restore_factory():
     if restore_asar():
         ok = True
     unblock_network()
+    enable_updates()
     return ok
 
 
@@ -634,12 +720,16 @@ def main():
     parser.add_argument("--unlink-account", action="store_true", help="Clear tokens & set local guest user 'Sonar' (loginSkipped)")
     parser.add_argument("--block-network", action="store_true", help="Block outbound internet for SteelSeries GG executables via Windows Firewall")
     parser.add_argument("--unblock-network", action="store_true", help="Remove SteelSeries GG Windows Firewall block rules")
+    parser.add_argument("--disable-updates", action="store_true", help="Disable SteelSeriesGGUpdateServiceProxy service and block updateService executables (default on --apply)")
+    parser.add_argument("--keep-updates", action="store_true", help="Keep auto-update enabled when running --apply")
+    parser.add_argument("--enable-updates", action="store_true", help="Restore SteelSeriesGGUpdateServiceProxy to Manual and remove updateService firewall rules")
     parser.add_argument("--restore", action="store_true")
     args = parser.parse_args()
 
     if args.apply:
-        if (not args.skip_ui_patch or args.block_network) and not is_admin():
-            print("[!] app.asar / Windows Firewall changes require an elevated terminal (Run as administrator), or use Apply_Trimmed_GG.bat.")
+        do_disable_updates = not args.keep_updates
+        if (not args.skip_ui_patch or args.block_network or do_disable_updates) and not is_admin():
+            print("[!] app.asar / Windows Firewall / update service changes require an elevated terminal (Run as administrator), or use Apply_Trimmed_GG.bat.")
             sys.exit(1)
         keep_eng = not args.disable_engine
         if not apply_trim(
@@ -653,6 +743,25 @@ def main():
         if args.block_network:
             if not block_network():
                 sys.exit(1)
+        if do_disable_updates:
+            if not disable_updates():
+                sys.exit(1)
+        else:
+            print("[*] Kept auto-update enabled (--keep-updates).")
+        show_status()
+    elif args.disable_updates:
+        if not is_admin():
+            print("[!] Disabling auto-update requires an elevated terminal (Run as administrator).")
+            sys.exit(1)
+        if not disable_updates():
+            sys.exit(1)
+        show_status()
+    elif args.enable_updates:
+        if not is_admin():
+            print("[!] Enabling auto-update requires an elevated terminal (Run as administrator).")
+            sys.exit(1)
+        if not enable_updates():
+            sys.exit(1)
         show_status()
     elif args.block_network:
         if not is_admin():
