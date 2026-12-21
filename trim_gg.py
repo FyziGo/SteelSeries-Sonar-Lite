@@ -15,10 +15,12 @@ Safe SteelSeries GG 126.0.0 Trimmer (ggez.db + surgical app.asar UI patch)
      to keep the narrow Sonar-only sidebar with the Settings button).
    - Redirects Home (/home), News (/news/*), Giveaways (/giveaways/*), and
      fallback (*) directly to Sonar.
-   - Login wall: getIsLoginSkipped selector always returns true, so the
-     route guard, startup saga, and Sonar component treat the session as
-     "login skipped" and never redirect to the sign-in screen. Pair with
-     --unlink-account so the core also sees a local guest user.
+   - Login wall: getIsLoggedIn selector always returns true and
+     getIsLoginSkipped always returns false. The route guard and startup
+     saga then never redirect to the sign-in screen, and the Sonar page
+     shows the real mixer instead of the "login skipped" splash promo
+     (isLoginSkipped=true is guest mode, where Sonar itself is locked).
+     Pair with --unlink-account so the core also sees a local guest user.
 
 Backups created automatically (first run):
    - C:\\ProgramData\\SteelSeries\\GG\\db\\ggez.db.factory.bak
@@ -118,11 +120,19 @@ def build_ui_patches(hide_sidebar=True):
             b'0&&s.push(i.createElement(CMe,{key:"NEWS"}',
         ),
         (
-            "Login skipped (no account wall)",
+            "Logged in (no account wall)",
+            b"getIsLoggedIn:e=>e.loggedIn",
+            pad_to(
+                b"getIsLoggedIn:e=>e.loggedIn",
+                b"getIsLoggedIn:e=>!0",
+            ),
+        ),
+        (
+            "Login not skipped (Sonar splash off)",
             b"getIsLoginSkipped:e=>e.loginSkipped",
             pad_to(
                 b"getIsLoginSkipped:e=>e.loginSkipped",
-                b"getIsLoginSkipped:e=>!0",
+                b"getIsLoginSkipped:e=>!1",
             ),
         ),
         (
