@@ -198,6 +198,7 @@ type Host struct {
 	ggSrv *http.Server
 	wsSrv *http.Server
 	uiSrv *http.Server
+	tray  *trayController
 }
 
 func newHost(baseDir, sonarExe, clientExe, sonarData string, uiPort int, ggVersion, locale string) *Host {
@@ -470,6 +471,7 @@ func (h *Host) ggResponse(method, path string, body []byte) any {
 		h.sonarReady = true
 		sURL := h.sonarURL
 		ch := h.readyCh
+		tray := h.tray
 		h.mu.Unlock()
 		select {
 		case <-ch:
@@ -479,6 +481,9 @@ func (h *Host) ggResponse(method, path string, body []byte) any {
 		log.Printf("[+] Sonar ready (url=%s)", sURL)
 		if sURL != "" {
 			h.broadcastWS(h.sonarReadyEvent(sURL))
+		}
+		if tray != nil {
+			tray.requestTipUpdate()
 		}
 		return map[string]any{}
 
@@ -776,11 +781,7 @@ func (h *Host) startControlServer() error {
 			h.closeUI()
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		case "/api/restart":
-			go func() {
-				h.stopSonar()
-				time.Sleep(700 * time.Millisecond)
-				_ = h.startSonar()
-			}()
+			go h.restartSonarAsync()
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		case "/api/quit":
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -872,11 +873,16 @@ func (h *Host) startSonar() error {
 		err := c.Wait()
 		h.mu.Lock()
 		conflict := h.sonarConflict
+		var tray *trayController
 		if h.sonarCmd == c {
 			h.sonarPID = 0
 			h.sonarReady = false
+			tray = h.tray
 		}
 		h.mu.Unlock()
+		if tray != nil {
+			tray.requestTipUpdate()
+		}
 		select {
 		case <-h.stopCh:
 			return
@@ -905,13 +911,31 @@ func (h *Host) startSonar() error {
 	}
 }
 
+func (h *Host) isUIRunning() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.clientCmd != nil && h.clientCmd.ProcessState == nil
+}
+
+func (h *Host) restartSonarAsync() {
+	h.stopSonar()
+	time.Sleep(700 * time.Millisecond)
+	if err := h.startSonar(); err != nil {
+		log.Printf("[!] Sonar restart failed: %v", err)
+	}
+}
+
 func (h *Host) stopSonar() {
 	h.mu.Lock()
 	cmd := h.sonarCmd
 	h.sonarCmd = nil
 	h.sonarPID = 0
 	h.sonarReady = false
+	tray := h.tray
 	h.mu.Unlock()
+	if tray != nil {
+		tray.requestTipUpdate()
+	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
@@ -993,6 +1017,9 @@ func (h *Host) shutdown() {
 		if h.uiSrv != nil {
 			_ = h.uiSrv.Close()
 		}
+		if h.tray != nil {
+			h.tray.stop()
+		}
 	})
 }
 
@@ -1031,6 +1058,7 @@ func main() {
 	ggVersion := flag.String("gg-version", "126.0.0", "Reported GG version")
 	locale := flag.String("locale", "ru_RU", "UI locale code")
 	noUI := flag.Bool("no-ui", false, "Start headless without launching SteelSeriesGGClient")
+	noTray := flag.Bool("no-tray", false, "Disable system tray icon")
 	openOnly := flag.Bool("open-only", false, "Only open UI on already running host")
 	killGG := flag.Bool("kill-gg", false, "Stop conflicting SteelSeries GG processes first")
 	logFile := flag.String("log", "", "Optional log file path")
@@ -1075,6 +1103,12 @@ func main() {
 	if err := h.startControlServer(); err != nil {
 		log.Fatalf("control server error: %v", err)
 	}
+	if !*noTray {
+		tray := h.startTray()
+		h.mu.Lock()
+		h.tray = tray
+		h.mu.Unlock()
+	}
 	if err := h.startSonar(); err != nil {
 		log.Printf("[!] %v", err)
 		h.shutdown()
@@ -1087,4 +1121,7 @@ func main() {
 		}
 	}
 	<-h.stopCh
+	if h.tray != nil {
+		<-h.tray.done
+	}
 }

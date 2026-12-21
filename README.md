@@ -26,6 +26,7 @@
 Лёгкий нативный хост на Go (`host/main.go`, чистая стандартная библиотека — без Python, `websockets` и `openssl`):
 
 - Сам генерирует самоподписанный TLS-сертификат с `CN=SteelSeries ApS` (принимается `SteelSeriesGGClient.exe`).
+- Иконка в системном трее (использует `ss_logo.ico` из установленного GG): клик открывает оригинальный UI Sonar, правый клик — меню («Открыть Sonar», «Закрыть окно Sonar», «Перезапустить Sonar», «Выход»). Отключается флагом `-no-tray`.
 - Своя минимальная реализация WebSocket (RFC 6455) для `/sock` и `/ws`.
 - Стримит локализацию (`ru_RU.json`) прямо с диска (`C:\Program Files\SteelSeries\GG\localization\`), не держа её в RAM.
 - При закрытии окна полностью выгружает все процессы Electron.
@@ -84,7 +85,7 @@ powershell -ExecutionPolicy Bypass -File .\Setup_Host.ps1 restore-gg-autorun
 
 | Файл | Назначение |
 | :--- | :--- |
-| `host/main.go`, `host/go.mod` | Исходники лёгкого нативного хоста на Go (`sonar_host.exe`) |
+| `host/main.go`, `host/tray_windows.go`, `host/go.mod` | Исходники лёгкого нативного хоста на Go (`sonar_host.exe`) и иконки в трее |
 | `Start_Sonar_Host.bat` | Запуск `sonar_host.exe` и оригинального UI Sonar |
 | `Stop_Sonar_Host.bat` | Чистая остановка `sonar_host.exe` и `SteelSeriesSonar.exe` |
 | `Setup_Host.ps1` | Управление автозапуском `sonar_host.exe -no-ui -kill-gg` |
