@@ -10,6 +10,7 @@ __pycache__/
 # Logs & generated local certs
 *.log
 certs/
+sonar_host.exe
 
 # OS generated files
 Thumbs.db

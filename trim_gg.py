@@ -261,6 +261,27 @@ def ensure_factory_backup_db():
         print(f"[*] Using existing DB factory backup: {GGEZ_BAK}")
 
 
+def build_285_patches():
+    return [
+        (
+            "Logged in in render/285.js (no startup /login redirect)",
+            b"getIsLoggedIn:e=>e.loggedIn",
+            pad_to(
+                b"getIsLoggedIn:e=>e.loggedIn",
+                b"getIsLoggedIn:e=>!0",
+            ),
+        ),
+        (
+            "Login not skipped in render/285.js (Sonar splash off)",
+            b"getIsLoginSkipped:e=>e.loginSkipped",
+            pad_to(
+                b"getIsLoginSkipped:e=>e.loginSkipped",
+                b"getIsLoginSkipped:e=>!1",
+            ),
+        ),
+    ]
+
+
 def build_engine_bypass_patches():
     old_engine_wait = (
         b"let w=yield(0,a.s)(i);for(;w.payload.app!==f.O.Engine||!w.payload.isEnabled;)w=yield(0,a.s)(i);"
@@ -286,6 +307,19 @@ def build_engine_bypass_patches():
             "Skip FETCH_DEVICES wait in X.HG (render/879.js)",
             old_fetch_devices_wait,
             pad_comment(old_fetch_devices_wait, b"function*w(){}"),
+        ),
+    ]
+
+
+def build_main_patches():
+    old_core_check = (
+        b'async function c(){return(0,o.isMac)()?r("SteelSeriesEngine"):r("SteelSeriesEngine.exe")}'
+    )
+    return [
+        (
+            "Skip SteelSeriesEngine tasklist check (no GGEZ relaunch)",
+            old_core_check,
+            pad_comment(old_core_check, b"async function c(){return!0}"),
         ),
     ]
 
@@ -344,6 +378,27 @@ def patch_asar(hide_sidebar=True, disable_engine_wait=False):
 
     print(f"[+] Patched {applied}/{len(patches)} UI items in render/index.js (identical file size & offsets).")
 
+    p285 = build_285_patches()
+    off285, size285 = get_asar_file_range(ASAR_BAK, "render", "285.js")
+    with open(ASAR_BAK, "rb") as f:
+        f.seek(off285)
+        js285 = f.read(size285)
+    applied285 = 0
+    for label, old, new in p285:
+        assert len(old) == len(new), f"Length mismatch for {label}: {len(old)} != {len(new)}"
+        cnt = js285.count(old)
+        if cnt == 1:
+            js285 = js285.replace(old, new, 1)
+            applied285 += 1
+            print(f"  [+] {label}")
+        else:
+            print(f"  [!] Skipped '{label}' (expected 1 match, found {cnt})")
+    if applied285 > 0:
+        with open(ASAR_PATH, "r+b") as f:
+            f.seek(off285)
+            f.write(js285)
+        print(f"[+] Patched {applied285}/{len(p285)} login selector(s) in render/285.js.")
+
     if disable_engine_wait:
         e_patches = build_engine_bypass_patches()
         e_off, e_size = get_asar_file_range(ASAR_BAK, "render", "879.js")
@@ -368,6 +423,27 @@ def patch_asar(hide_sidebar=True, disable_engine_wait=False):
         if e_applied != len(e_patches):
             print("[!] Warning: not all Engine startup waits matched; UI may stall if Engine is disabled.")
 
+        m_patches = build_main_patches()
+        m_off, m_size = get_asar_file_range(ASAR_BAK, "main", "index.js")
+        with open(ASAR_BAK, "rb") as f:
+            f.seek(m_off)
+            m_js = f.read(m_size)
+        m_applied = 0
+        for label, old, new in m_patches:
+            assert len(old) == len(new), f"Length mismatch for {label}: {len(old)} != {len(new)}"
+            cnt = m_js.count(old)
+            if cnt == 1:
+                m_js = m_js.replace(old, new, 1)
+                m_applied += 1
+                print(f"  [+] {label}")
+            else:
+                print(f"  [!] Skipped '{label}' (expected 1 match, found {cnt})")
+        if m_applied > 0:
+            with open(ASAR_PATH, "r+b") as f:
+                f.seek(m_off)
+                f.write(m_js)
+            print(f"[+] Patched {m_applied}/{len(m_patches)} item(s) in main/index.js.")
+
     return True
 
 
@@ -390,15 +466,29 @@ def check_asar_status():
         f.seek(offset)
         js = f.read(size)
     patched = sum(1 for _, _, new in patches if js.count(new) == 1)
+    p285 = build_285_patches()
+    off285, size285 = get_asar_file_range(ASAR_PATH, "render", "285.js")
+    with open(ASAR_PATH, "rb") as f:
+        f.seek(off285)
+        js285 = f.read(size285)
+    patched285 = sum(1 for _, _, new in p285 if js285.count(new) == 1)
     e_patches = build_engine_bypass_patches()
     e_off, e_size = get_asar_file_range(ASAR_PATH, "render", "879.js")
     with open(ASAR_PATH, "rb") as f:
         f.seek(e_off)
         e_js = f.read(e_size)
     e_patched = sum(1 for _, _, new in e_patches if e_js.count(new) == 1)
+    m_patches = build_main_patches()
+    m_off, m_size = get_asar_file_range(ASAR_PATH, "main", "index.js")
+    with open(ASAR_PATH, "rb") as f:
+        f.seek(m_off)
+        m_js = f.read(m_size)
+    m_patched = sum(1 for _, _, new in m_patches if m_js.count(new) == 1)
     print("\n=== app.asar UI patch ===")
     print(f"  render/index.js rules: {patched}/{len(patches)}")
+    print(f"  render/285.js (login bypass): {patched285}/{len(p285)}")
     print(f"  render/879.js (Engine bypass): {e_patched}/{len(e_patches)}")
+    print(f"  main/index.js (no GGEZ relaunch): {m_patched}/{len(m_patches)}")
     print(f"  Factory backup present: {os.path.isfile(ASAR_BAK)}")
 
 
